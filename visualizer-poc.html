@@ -72,6 +72,7 @@
   <div class="sub">Driven by <code>tur.singer.pitchStatus</code>-shaped events: <code>{ voice, blockId, notes, start, startsAt, endsAt }</code> · Click any note bar or block for bidirectional sync</div>
   <div class="bar">
     <button class="primary" id="playBtn">Play (WebAudio)</button>
+    <button id="chordBtn">Hold C–E–G Chord (A/B)</button>
     <button id="stopBtn">Stop</button>
     <label style="font-size:12px;color:var(--muted)"><input type="checkbox" id="jiToggle" checked /> 5-Limit JI tuning</label>
     <span id="statusText" style="font-size:12px;color:var(--muted)">Ready · 3 voices, 4.0 beats</span>
@@ -180,10 +181,59 @@ EVENTS.forEach(ev => {
   blocksEl.appendChild(b);
 });
 
-let audioCtx = null, rafId = null, playing = false;
+let audioCtx = null, rafId = null, playing = false, chordNodes = null;
 const BEAT_SEC = 0.65;
 
+function stopChord() {
+  if (chordNodes) {
+    try { chordNodes.ctx.close(); } catch (_) {}
+    chordNodes = null;
+  }
+  document.getElementById("chordBtn").textContent = "Hold C–E–G Chord (A/B)";
+  document.querySelectorAll(".tile").forEach(t => t.classList.remove("active"));
+}
+
+function updateChordFreqs() {
+  if (!chordNodes) return;
+  const now = chordNodes.ctx.currentTime;
+  const notes = ["C", "E", "G"];
+  chordNodes.oscs.forEach((osc, i) => {
+    osc.frequency.setTargetAtTime(freqOf({ note: notes[i], oct: 4 }), now, 0.03);
+  });
+  statusEl.textContent = jiToggle.checked
+    ? "Holding C–E–G: 5-Limit JI (pure glassy hum — toggle checkbox to compare)"
+    : "Holding C–E–G: 12-EDO (notice ~10.4 Hz shimmer on E4 — toggle checkbox to compare)";
+}
+
+function toggleChord() {
+  if (chordNodes) { stopChord(); statusEl.textContent = "Stopped"; return; }
+  stop();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.value = 1800;
+  const master = ctx.createGain();
+  master.gain.value = 0.09;
+  filter.connect(master).connect(ctx.destination);
+  const notes = ["C", "E", "G"];
+  const oscs = notes.map(n => {
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.value = freqOf({ note: n, oct: 4 });
+    osc.connect(filter);
+    osc.start();
+    return osc;
+  });
+  chordNodes = { ctx, oscs };
+  document.getElementById("chordBtn").textContent = "Release C–E–G Chord";
+  document.querySelectorAll(".tile").forEach(t => {
+    t.classList.toggle("active", notes.includes(t.dataset.note));
+  });
+  updateChordFreqs();
+}
+
 function stop() {
+  stopChord();
   playing = false;
   if (rafId) cancelAnimationFrame(rafId);
   if (audioCtx) { audioCtx.close(); audioCtx = null; }
@@ -235,7 +285,9 @@ function play() {
 }
 
 document.getElementById("playBtn").onclick = play;
+document.getElementById("chordBtn").onclick = toggleChord;
 document.getElementById("stopBtn").onclick = stop;
+jiToggle.onchange = updateChordFreqs;
 </script>
 </body>
 </html>
